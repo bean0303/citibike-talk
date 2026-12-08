@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f7f6">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>共享单车供需时空可视化 · 演讲主页</title>
+  <link rel="stylesheet" href="./home.css">
+  <script defer src="./pako-inflate.min.js"></script>
+  <script defer src="./sync.js"></script>
+  <script defer src="./home.js"></script>
+</head>
+<body>
+  <main id="landing">
+    <div class="page">
+      <header class="masthead"><span class="transit-mark" aria-hidden="true"></span>大数据可视化课程汇报</header>
+      <div class="layout">
+        <section class="intro" aria-labelledby="title">
+          <p class="dateline" lang="en">NEW YORK <span></span> CITI BIKE</p>
+          <h1 id="title">共享单车<br><em>供需时空可视化</em></h1>
+          <p class="edition">2024 年 1 月骑行数据<span aria-hidden="true"> / </span>39 页演讲 · 交互式看板</p>
+        </section>
+        <form class="entry" id="login-form">
+          <h2>进入演讲</h2>
+          <fieldset>
+            <legend>选择角色</legend>
+            <label class="role" for="as-projector">
+              <input type="radio" id="as-projector" name="role" value="projector" checked>
+              <span class="role-icon projector" aria-hidden="true"></span>
+              <span class="role-text"><strong>投影器</strong><small>显示幻灯片，跟随演讲者翻页</small></span>
+              <span class="radio-mark" aria-hidden="true"></span>
+            </label>
+            <label class="role" for="as-speaker">
+              <input type="radio" id="as-speaker" name="role" value="speaker">
+              <span class="role-icon speaker" aria-hidden="true"></span>
+              <span class="role-text"><strong>演讲者</strong><small>查看逐字稿，控制幻灯片和看板</small></span>
+              <span class="radio-mark" aria-hidden="true"></span>
+            </label>
+          </fieldset>
+          <div id="password-row">
+            <label for="password" class="field-label">演讲密码</label>
+            <div class="password-field">
+              <input id="password" type="password" placeholder="输入共享密码" autocomplete="current-password" required autocapitalize="off" spellcheck="false">
+              <button type="button" id="reveal" aria-label="显示密码" aria-pressed="false">显示</button>
+            </div>
+          </div>
+          <p id="feedback" role="status" aria-live="polite" hidden></p>
+          <button class="enter" id="enter" type="submit"><span id="enter-label">进入投影器</span><span aria-hidden="true">→</span></button>
+          <button type="button" id="home-lock" class="quiet" hidden>锁定演讲</button>
+        </form>
+      </div>
+    </div>
+  </main>
+  <section id="room" hidden aria-label="演讲放映">
+    <iframe id="deck" title="演讲画面" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-presentation" allow="fullscreen" allowfullscreen></iframe>
+    <details id="room-tools">
+      <summary>放映菜单</summary>
+      <p id="sync-status" aria-live="polite">正在连接同步服务…</p>
+      <div class="room-actions">
+        <button id="fullscreen" type="button">全屏</button>
+        <button id="home" type="button">返回主页</button>
+        <button id="lock" type="button">退出并锁定</button>
+      </div>
+    </details>
+  </section>
+  <noscript>本演讲需要浏览器启用 JavaScript 才能解锁。</noscript>
+</body>
+</html>
