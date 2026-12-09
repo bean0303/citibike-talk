@@ -31,7 +31,7 @@
     return concat(prefix, body);
   }
   function position(k, f) {
-    return Number.isInteger(k) && k >= 0 && k <= maxPosition && (f === 0 || f === 0.5);
+    return Number.isInteger(k) && k >= 0 && k <= maxPosition && (f === 0 || f === 0.5 || f === 1);
   }
   function newer(a, b) {
     return !b || a[1] > b[1] || (a[1] === b[1] && a[2] > b[2]);
