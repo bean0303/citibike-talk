@@ -3,7 +3,7 @@
   'use strict';
   const endpoint = 'wss://broker.emqx.io:8084/mqtt';
   const encoder = new TextEncoder();
-  const decoder = new TextDecoder('utf-8', {fatal:true});
+  const decoder = new TextDecoder();
   const hours = 3600000;
   const stateLifetime = 3 * hours;
   const clockTolerance = 120000;
@@ -37,7 +37,7 @@
     return !b || a[1] > b[1] || (a[1] === b[1] && a[2] > b[2]);
   }
 
-  window.createTalkSync = async ({keyMaterial, role, onState, onStatus}) => {
+  window.createTalkSync = async ({keyMaterial, role, onState, onStatus, notes}) => {
     if (!['projector', 'speaker'].includes(role) || keyMaterial?.byteLength !== 32) {
       throw Error('放映房间参数有误');
     }
@@ -117,6 +117,12 @@
       }).catch(() => status('位置发送失败，请再翻动一页'));
     }
 
+    const notePrefix=topic+'/notes/';
+    function publishNote(page,sealed) {
+      if(!notes || !online || !socket || socket.readyState!==WebSocket.OPEN)return;
+      socket.send(packet(0x31,field(notePrefix+page),encoder.encode(sealed)));
+    }
+
     function connect() {
       if (closed) return;
       let ws;
@@ -144,6 +150,7 @@
           subscribed = true; online = true; awaitingPing = false; tries = 0;
           clearTimeout(handshakeTimer);
           status('跨设备同步已连接');
+          if(notes) ws.send(packet(0x82,[0,2],field(notePrefix+'+'),[0]));
           ask('broker').catch(() => {});
           // 等待 broker 下发保留状态，再补发在离线期间产生的最后一次翻页。
           announceTimer = setTimeout(() => {
@@ -154,6 +161,18 @@
             if (awaitingPing) { ws.close(); return; }
             awaitingPing = true; ws.send(packet(0xc0));
           }, 20000);
+        } else if(type===0x90 && body[1]===2 && notes){
+          // Allow the broker to deliver retained revisions before restoring locally saved pages.
+          setTimeout(()=>{if(!closed && socket===ws && online)for(const [page,note] of notes.records)publishNote(page,note.sealed);},2500);
+        } else if((type & 0xfe)===0x30 && notes && body.length>2 && body.length<=66000 &&
+            decoder.decode(body.slice(2,2+(body[0]<<8)+body[1])).startsWith(notePrefix)){
+          const end=2+(body[0]<<8)+body[1];
+          const page=Number(decoder.decode(body.slice(2,end)).slice(notePrefix.length));
+          const sealed=decoder.decode(body.slice(end));
+          notes.accept(page,sealed,true).then(accepted=>{
+            const cached=notes.records.get(page);
+            if(!closed && !accepted && cached && cached.sealed!==sealed)publishNote(page,cached.sealed);
+          }).catch(()=>{});
         } else if ((type & 0xfe) === 0x30 && subscribed && body.length >= topicField.length + 28 &&
                    topicField.every((b,i) => body[i] === b)) {
           receive(body.subarray(topicField.length), 'broker').catch(() => {});
@@ -162,7 +181,7 @@
         } else if ((type >> 4) !== 3) { ws.close(); }
       }
       ws.onmessage = event => {
-        if (ws !== socket || closed || !(event.data instanceof ArrayBuffer) || event.data.byteLength > 65536) return;
+        if (ws !== socket || closed || !(event.data instanceof ArrayBuffer) || event.data.byteLength > 262144) return;
         buffer = concat(buffer, new Uint8Array(event.data));
         while (buffer.length >= 2) {
           let n = 0, offset = 1, scale = 1, byte;
@@ -171,7 +190,7 @@
             if (offset > 4) { ws.close(); return; }
             byte = buffer[offset++]; n += (byte & 127) * scale; scale *= 128;
           } while (byte & 128);
-          if (n > 2048) { ws.close(); return; }
+          if (n > 66000) { ws.close(); return; }
           if (buffer.length < offset + n) return;
           process(buffer[0], buffer.subarray(offset, offset+n));
           buffer = buffer.subarray(offset+n);
@@ -191,7 +210,7 @@
       }
     } catch { local = null; }
     status('正在连接跨设备同步'); connect();
-    return {publish, close() {
+    return {publish, publishNote, close() {
       closed = true; online = false;
       clearInterval(keepalive); clearTimeout(retryTimer); clearTimeout(handshakeTimer); clearTimeout(announceTimer);
       for (const timer of replyTimers.values()) clearTimeout(timer);

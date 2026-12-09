@@ -11,6 +11,25 @@
   const initial = () => ({k: 0, f: 0});
   let unlocked = null;
   let selected = null;
+  let notes=null, expiryTimer;
+  const loginKey='citibike.login.v2.'+location.pathname.replace(/index\.html$/,'');
+  const viewKey=loginKey+'.view';
+  let expires=0, storedLogin=null;
+  function lockIfExpired(){
+    if(unlocked && Date.now()>=expires)home(true);
+  }
+  function rememberView(){
+    try{sessionStorage.setItem(viewKey,JSON.stringify({role:selected,...lastState}));}catch{}
+  }
+  function armLogin(result){
+    expires=result.expires;
+    clearTimeout(expiryTimer);
+    expiryTimer=setTimeout(lockIfExpired,Math.max(0,expires-Date.now()));
+  }
+  function post(message){
+    if(frameReady)frame.contentWindow.postMessage(message,location.origin);
+  }
+
   let frame = el("deck");
   let frameReady = false;
   let sessionNumber = 0;
@@ -47,17 +66,22 @@
     return m;
   }
 
-  async function decryptDeck(secret) {
+  async function decryptDeck(secret, cached=null) {
     if (!globalThis.crypto?.subtle || (!globalThis.DecompressionStream && !globalThis.pako?.ungzip)) {
       throw new Error("请用新版 Safari、Chrome、Edge 或 Firefox，通过 HTTPS 打开此页。");
     }
     feedback("正在验证密码…");
     const m = await getManifest();
     const subtle = crypto.subtle;
-    const pass = await subtle.importKey("raw", encoder.encode(secret), "PBKDF2", false, ["deriveBits"]);
-    const rootBits = new Uint8Array(await subtle.deriveBits(
-      {name: "PBKDF2", hash: "SHA-256", salt: from64(m.salt), iterations: m.iterations}, pass, 256
-    ));
+    let rootBits;
+    if(cached){
+      if(cached.salt!==m.salt || cached.expires<=Date.now())throw Error('请重新输入密码。');
+      rootBits=from64(cached.bits);
+    }else{
+      const pass=await subtle.importKey('raw',encoder.encode(secret),'PBKDF2',false,['deriveBits']);
+      rootBits=new Uint8Array(await subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:from64(m.salt),iterations:m.iterations},pass,256));
+    }
+    const login=cached||{salt:m.salt,bits:btoa(String.fromCharCode(...rootBits)),expires:Date.now()+3600000};
     const root = await subtle.importKey("raw", rootBits, "HKDF", false, ["deriveBits", "deriveKey"]);
     rootBits.fill(0);
     const hkdf = label => ({name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: ctx(label)});
@@ -104,7 +128,16 @@
       html = new TextDecoder().decode(globalThis.pako.ungzip(new Uint8Array(packed)));
     }
     const keyMaterial = new Uint8Array(await subtle.deriveBits(hkdf("sync"), root, 256));
-    return {html, keyMaterial};
+    const noteKey=await subtle.deriveKey(hkdf('notes'),root,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+    if(login.expires<=Date.now()) throw Error('登录已到期，请重新输入密码。');
+    if(cached){
+      const active=JSON.parse(localStorage.getItem(loginKey)||'null');
+      if(!active || active.bits!==cached.bits || active.expires!==cached.expires)throw Error('登录已结束。');
+    }else{
+      try{localStorage.setItem(loginKey,JSON.stringify(login));}catch{}
+    }
+    storedLogin=login;
+    return {html,keyMaterial,noteKey,edition:m.salt,expires:login.expires};
   }
 
   function stateFrom(value) {
@@ -131,6 +164,7 @@
 
   function detach() {
     sessionNumber += 1;
+    notes?.close();notes=null;
     sync?.close();
     sync = null;
     pending = null;
@@ -145,7 +179,11 @@
 
   function home(lock) {
     detach();
+    rememberView();
     if (lock) {
+      clearTimeout(expiryTimer);
+      try{localStorage.removeItem(loginKey);sessionStorage.removeItem(viewKey);}catch{}
+      storedLogin=null;expires=0;
       unlocked?.keyMaterial.fill(0);
       unlocked = null;
       lastState = initial();
@@ -165,7 +203,7 @@
   async function openRoom(role) {
     const id = ++sessionNumber;
     pending = null;
-    selected = role;
+    selected = role;rememberView();
     frameReady = false;
     el("room-tools").open = false;
     el("sync-status").textContent = "正在连接同步服务…";
@@ -177,13 +215,20 @@
     const keyMaterial = unlocked.keyMaterial.slice();
     try {
       if (typeof window.createTalkSync !== "function") throw new Error("同步模块未载入");
-      const handle = await window.createTalkSync({
+      if(role==='speaker'){
+        const book=await openTalkNotes(unlocked.noteKey,unlocked.edition,(page,note)=>{
+          if(id===sessionNumber)post({type:'talk-note',page,text:note.text,revision:note.revision});
+        });
+        if(id!==sessionNumber){book.close();return;}
+        notes=book;
+      }
+      const handle = await window.createTalkSync({notes,
         keyMaterial, role,
         onState(value) {
           if (id !== sessionNumber) return;
           const state = stateFrom(value);
           if (!state || (state.k === lastState.k && state.f === lastState.f)) return;
-          lastState = state;
+          lastState = state;rememberView();
           sendFrame("talk-state");
         },
         onStatus(value) {
@@ -211,13 +256,24 @@
     if (msg.type === "talk-ready") {
       frameReady = true;
       sendFrame("talk-init");
+      for(const [page,note] of notes?.records||[])post({type:'talk-note',page,text:note.text,revision:note.revision});
       frame.focus({preventScroll: true});
+    } else if(msg.type==='talk-save-note' && selected==='speaker'){
+      const id=sessionNumber,{page,text,revision}=msg;
+      if(!notes || !Number.isInteger(page)||page<1||page>39||typeof text!=='string'||!text.trim()||text.length>8000){
+        post({type:'talk-saved',ok:false,message:'暂时无法保存，请稍后重试。'});return;
+      }
+      notes.save(page,text,revision).then(sealed=>{
+        if(id!==sessionNumber)return;
+        sync?.publishNote(page,sealed);
+        post({type:'talk-saved',ok:true,message:'已保存'});
+      }).catch(()=>{if(id===sessionNumber)post({type:'talk-saved',ok:false,message:'保存失败，请检查浏览器存储或重新核对本页。'});});
     } else if (msg.type === "talk-home") {
       home(false);
     } else if (msg.type === "talk-change" && selected === "speaker") {
       const state = stateFrom(msg);
       if (!state || (state.k === lastState.k && state.f === lastState.f)) return;
-      lastState = state;
+      lastState = state;rememberView();
       if (sync) sync.publish(state);
       else pending = state;
     }
@@ -229,7 +285,8 @@
     formBusy = true;
     labels();
     try {
-      if (!unlocked) unlocked = await decryptDeck(password.value);
+      if(!unlocked){unlocked=await decryptDeck(password.value);armLogin(unlocked);}
+      if(expires<=Date.now()){home(true);return;}
       password.value = "";
       feedback("");
       const role = document.querySelector('input[name="role"]:checked').value;
@@ -265,7 +322,28 @@
     } catch {}
     el("room-tools").open = false;
   };
-  // A history traversal from the browser cache should return to the locked home.
-  addEventListener("pagehide", () => { if (unlocked) home(true); });
-  labels();
+  addEventListener('storage',e=>{
+    if(e.key===loginKey && unlocked && !e.newValue)home(true);
+  });
+  addEventListener('pageshow',lockIfExpired);
+  document.addEventListener('visibilitychange',lockIfExpired);
+  async function restore(){
+    try{storedLogin=JSON.parse(localStorage.getItem(loginKey)||'null');}catch{}
+    if(!storedLogin)return;
+    if(!Number.isFinite(storedLogin.expires)||storedLogin.expires<=Date.now()||storedLogin.expires>Date.now()+3600000){home(true);return;}
+    formBusy=true;labels();
+    try{
+      const cached=storedLogin;
+      unlocked=await decryptDeck(null,cached);armLogin(unlocked);
+      const view=JSON.parse(sessionStorage.getItem(viewKey)||'null');
+      feedback('');
+      if(view && ['projector','speaker'].includes(view.role)){
+        lastState=stateFrom(view)||initial();
+        lastState.resumeAuto=view.role==='speaker' && lastState.k>=20 && lastState.k<=24;
+        el('as-'+view.role).checked=true;void openRoom(view.role);
+      }
+    }catch{home(true);}
+    finally{formBusy=false;labels();}
+  }
+  labels();void restore();
 })();
