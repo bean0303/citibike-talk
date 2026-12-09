@@ -101,13 +101,16 @@
         }
         return;
       }
-      if (msg[0] !== 's' || msg.length !== 5 || !position(msg[3], msg[4]) || !newer(msg, last)) return;
+      if (msg[0] !== 's' || !(msg.length===5 || (msg.length===6 && msg[5]===true)) ||
+          !position(msg[3], msg[4]) || !newer(msg, last)) return;
       last = msg; sealed = bytes;
-      onState?.({k:msg[3], f:msg[4]});
+      onState?.({k:msg[3], f:msg[4], paused:msg[5]===true});
     }
-    function publish({k, f} = {}) {
-      if (closed || role !== 'speaker' || !position(k, f) || (last?.[3] === k && last?.[4] === f)) return;
+    function publish({k, f, paused=false} = {}) {
+      if (closed || role !== 'speaker' || !position(k, f) ||
+          (last?.[3] === k && last?.[4] === f && (last?.[5]===true)===paused)) return;
       const event = ['s', Math.max(Date.now(), (last?.[1] || 0) + 1), clientId, k, f];
+      if(paused)event.push(true);
       last = event; sealed = null;
       sendQueue = sendQueue.then(async () => {
         const bytes = await encrypt(event);

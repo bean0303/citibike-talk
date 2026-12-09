@@ -143,8 +143,9 @@
   function stateFrom(value) {
     if (!value || !Number.isInteger(value.k) || value.k < 0 || value.k > 10000 ||
         !Number.isFinite(value.f) || value.f < 0 || value.f > 1) return null;
-    return {k: value.k, f: value.f};
+    return {k: value.k, f: value.f, paused: value.paused===true};
   }
+  function sameState(a,b){return a.k===b.k && a.f===b.f && Boolean(a.paused)===Boolean(b.paused);}
 
   function sendFrame(type) {
     if (frameReady && frame.contentWindow) {
@@ -227,7 +228,7 @@
         onState(value) {
           if (id !== sessionNumber) return;
           const state = stateFrom(value);
-          if (!state || (state.k === lastState.k && state.f === lastState.f)) return;
+          if (!state || sameState(state,lastState)) return;
           lastState = state;rememberView();
           sendFrame("talk-state");
         },
@@ -272,7 +273,7 @@
       home(false);
     } else if (msg.type === "talk-change" && selected === "speaker") {
       const state = stateFrom(msg);
-      if (!state || (state.k === lastState.k && state.f === lastState.f)) return;
+      if (!state || sameState(state,lastState)) return;
       lastState = state;rememberView();
       if (sync) sync.publish(state);
       else pending = state;
@@ -339,7 +340,6 @@
       feedback('');
       if(view && ['projector','speaker'].includes(view.role)){
         lastState=stateFrom(view)||initial();
-        lastState.resumeAuto=view.role==='speaker' && lastState.k>=20 && lastState.k<=24;
         el('as-'+view.role).checked=true;void openRoom(view.role);
       }
     }catch{home(true);}
